@@ -34,7 +34,7 @@ services:
         depends_on:
             - app
 
-    # База данных MySQL
+    # База данных PostgreSQL
     db:
         image: postgis/postgis:15-3.3
         container_name: laravel_db
@@ -83,9 +83,39 @@ services:
         networks:
             - laravel_network
 
+    queue-worker:
+        build:
+            context: .
+            dockerfile: Dockerfile
+        container_name: laravel-queue-worker
+        restart: unless-stopped
+        # ports:
+        #     - "8080:80"
+        volumes:
+            - ./:/var/www/html:rw,delegated
+        networks:
+            - laravel_network
+        depends_on:
+            - app
+        command: php artisan queue:work database --sleep=1 --tries=3
+
+    rembg:
+        build: 
+            context: ./docker/rembg
+            dockerfile: Dockerfile
+        restart: unless-stopped
+        ports:
+        - "9500:8000"
+        volumes:
+        - rembg-models:/root/.u2net   # кэш модели, чтобы не качать 170 МБ при каждом старте 
+        networks:
+        - laravel_network
+
+
 volumes:
     db_data:
     pgadmin_data:
+    rembg-models:
 
 networks:
     laravel_network:

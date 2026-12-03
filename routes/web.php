@@ -56,3 +56,15 @@ Route::group(['middleware' => ['auth']], function () {
 });
 
 Route::get('/arts/{art}', [ArtController::class, 'show'])->name('art.show');
+
+
+use App\Http\Controllers\AIArtController;
+
+Route::resource('ai-arts', AIArtController::class)
+    ->only(['index', 'create', 'store', 'show', 'destroy'])
+    ->middleware('auth');
+
+// кастомные роуты (в resource они не входят)
+Route::get('ai-arts/{aiArt}/status', [AIArtController::class, 'status'])->name('ai-arts.status');
+Route::post('ai-arts/{aiArt}/place', [AIArtController::class, 'place'])
+    ->middleware('auth')->name('ai-arts.place');

@@ -1,0 +1,7 @@
+.git
+.gitignore
+vendor/
+node_modules/
+public/storage
+storage/logs/*.log
+# .env   ← раскомментируйте, если Dockerfile не запускает artisan при сборке

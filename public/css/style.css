@@ -13,6 +13,10 @@ body {
     background: rgb(34, 11, 62);
 }
 
+/* .leaflet-tile-pane {
+    filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
+} */
+
 .interface {
     position: absolute;
     z-index: 1000;
