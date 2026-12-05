@@ -28,6 +28,23 @@ return [
         'key' => env('RESEND_KEY'),
     ],
 
+    'rembg' => [
+        // Внутренний адрес сервиса rembg в docker-compose.
+        // Для запуска вне Docker укажите http://127.0.0.1:9500.
+        'url' => env('REMBG_URL', 'http://rembg:8000'),
+    ],
+
+    'pollinations' => [
+        // Optional secret key from https://enter.pollinations.ai/keys.
+        // With a key requests go to gen.pollinations.ai and the free 45s limit is gone.
+        'token' => env('POLLINATIONS_TOKEN'),
+        'model' => env('POLLINATIONS_MODEL', 'black-forest-labs/flux.1-schnell'),
+
+        // Free classic API: one image every 45 seconds per IP.
+        // 46s gives a small safety margin around the server-side window.
+        'free_cooldown' => env('POLLINATIONS_FREE_COOLDOWN', 46),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

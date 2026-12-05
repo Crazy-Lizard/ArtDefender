@@ -16,8 +16,20 @@
 
     <div class="content" style="min-height: 0vh">
 
+        {{-- [21] Инструкция делает redirect()->with('success'/'error'), но панель
+             эти сообщения не выводила — модератор не видел результата. Здесь
+             добавлен вывод. Лучше вынести flash-блок в общий partial/layout,
+             чтобы он работал на всех страницах одинаково. --}}
+        @if (session('success'))
+            <div class="alert alert-success">{{ session('success') }}</div>
+        @endif
+        @if (session('error'))
+            <div class="alert alert-danger">{{ session('error') }}</div>
+        @endif
+
         <div class="moderation-tabs" style="display: flex; gap: 50px; margin-bottom: 20px">
             <a href="?tab=requests" class="{{ $activeTab === 'requests' ? 'active' : '' }}" style="color: whitesmoke">Арт заявки</a>
+            <a href="?tab=ai" class="{{ $activeTab === 'ai' ? 'active' : '' }}" style="color: whitesmoke">AI-арты ({{ $aiArts->count() }})</a>
             <a href="?tab=reports" class="{{ $activeTab === 'reports' ? 'active' : '' }}" style="color: whitesmoke">Арт жалобы</a>
         </div>
 
@@ -110,6 +122,52 @@
                                             </button>
                                         </form>
                                         <form method="POST" action="{{ route('arts.reject', $art->id) }}">
+                                            @csrf
+                                            @method('PUT')
+                                            <button type="submit" class="moder-btn-mini reject-btn">
+                                                <img src="{{ asset('icons/white/cross-white.png') }}">
+                                            </button>
+                                        </form>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+            </div>
+        @elseif($activeTab === 'ai')
+            {{-- [17] Список AI-артов, как и соседние списки, не пагинируется:
+                 при росте очереди страница будет рендерить всё сразу. Лучше
+                 ->paginate(24) в контроллере и {{ $aiArts->links() }} здесь,
+                 причём с сохранением ?tab=ai в ссылках пагинатора. --}}
+            <div class="submissions-list">
+                <div>
+                    @if ($aiArts->isEmpty())
+                        <div class="alert alert-info">Нет AI-артов, ожидающих модерации.</div>
+                    @else
+                        <div class="arts-grid">
+                            @foreach ($aiArts as $a)
+                                <div class="mod-card">
+                                    <div class="card">
+                                        <a href="{{ route('ai-arts.moderate', $a->id) }}">
+                                            <div class="image-wrapper" style="min-width:124px;min-height:124px;background:#2b2b2b;
+                                                background-image:linear-gradient(45deg,#3a3a3a 25%,transparent 25%),linear-gradient(-45deg,#3a3a3a 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#3a3a3a 75%),linear-gradient(-45deg,transparent 75%,#3a3a3a 75%);
+                                                background-size:10px 10px;background-position:0 0,0 5px,5px -5px,-5px 0;">
+                                                <img src="{{ $a->image_url }}?v={{ $a->updated_at?->timestamp }}"
+                                                     style="max-width:124px;max-height:124px;"
+                                                     alt="{{ $a->prompt }}">
+                                            </div>
+                                        </a>
+                                    </div>
+                                    <div class="moder-btns-mini">
+                                        <form method="POST" action="{{ route('ai-arts.approve', $a->id) }}">
+                                            @csrf
+                                            @method('PUT')
+                                            <button type="submit" class="moder-btn-mini approve-btn">
+                                                <img src="{{ asset('icons/white/done-white.png') }}">
+                                            </button>
+                                        </form>
+                                        <form method="POST" action="{{ route('ai-arts.reject', $a->id) }}">
                                             @csrf
                                             @method('PUT')
                                             <button type="submit" class="moder-btn-mini reject-btn">

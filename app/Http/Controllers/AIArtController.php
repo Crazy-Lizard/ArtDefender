@@ -6,87 +6,140 @@ use App\Jobs\GenerateAiArt;
 use App\Models\AIArt;
 use App\Models\Point;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 
 class AIArtController extends Controller
 {
-    // GET /ai-arts — галерея всех сгенерированных
+    // Галерея опубликованных (публичная)
     public function index()
     {
-        $aiArts = AIArt::with('user')->latest()->paginate(24);
+        // [3] Здесь нет фильтра по request_status. Работа, которую модератор
+        // отклонил для карты, всё равно останется в галерее, если is_published = true.
+        // Если отклонение должно скрывать арт из всех публичных мест, добавьте
+        // ->where('request_status', '!=', AIArt::REQUEST_REJECTED) или введите
+        // отдельный флаг видимости для галереи.
+        $aiArts = AIArt::published()->where('status', AIArt::STATUS_READY)
+            ->with('user')->latest()->paginate(24);
 
         return view('ai-arts.index', ['aiArts' => $aiArts]);
     }
 
-    // GET /ai-arts/create?lat=55.75&lng=37.61 — форма генерации.
-    // Координаты приходят в query string, если пользователь кликнул по карте
-    public function create(Request $request)
+    // Форма-генератор
+    public function create()
     {
-        return view('ai-arts.create', [
-            'lat' => $request->query('lat'),
-            'lng' => $request->query('lng'),
-        ]);
+        return view('ai-arts.create');
     }
 
-    // POST /ai-arts — создаём запись и запускаем конвейер генерации
+    // AJAX: создать черновик и запустить генерацию
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'prompt'  => 'required|string|min:3|max:300',
-            'style'   => 'required|in:stencil,wildstyle,throw-up,piece',
-            'lat'     => 'nullable|numeric|between:-90,90',     // optional!
-            'lng'     => 'nullable|numeric|between:-180,180',
-            'heading' => 'nullable|integer|between:0,359',
-            'width_m' => 'nullable|numeric|between:0.5,20',
+            'prompt' => 'required|string|min:3|max:300',
+            'style'  => 'required|in:stencil,wildstyle,throw-up,piece',
         ]);
-
-        // Если координаты передали сразу — точка обязана существовать в points (FK).
-        // firstOrCreate идемпотентен: не создаст дубль на той же точке
-        if (isset($validated['lat'], $validated['lng'])) {
-            Point::firstOrCreate(['lat' => $validated['lat'], 'lng' => $validated['lng']]);
-        }
 
         $aiArt = AIArt::create([
             'user_id' => auth()->id(),
             'prompt'  => $validated['prompt'],
             'style'   => $validated['style'],
-            'lat'     => $validated['lat'] ?? null,
-            'lng'     => $validated['lng'] ?? null,
-            'heading' => $validated['heading'] ?? null,
-            'width_m' => $validated['width_m'] ?? 3,
             'status'  => AIArt::STATUS_QUEUED,
         ]);
 
-        // Запускаем конвейер: GenerateAiArt -> CutAiArtBackground
         GenerateAiArt::dispatch($aiArt);
 
-        return redirect()->route('ai-arts.show', $aiArt)
-            ->with('success', 'Нейросеть рисует, это займёт ~15 секунд');
+        return response()->json(['id' => $aiArt->id, 'status' => $aiArt->status]);
     }
 
-    // GET /ai-arts/{aiArt} — страница арта (здесь будет поллинг статуса)
-    public function show(AIArt $aiArt)
+    // AJAX: перегенерация черновика с новым промптом
+    public function regenerate(Request $request, AIArt $aiArt)
     {
-        return view('ai-arts.show', ['aiArt' => $aiArt]);
+        abort_unless($aiArt->user_id === auth()->id(), 403);
+        abort_unless(!$aiArt->is_published, 403, 'Опубликованную работу нельзя перегенерировать');
+
+        $validated = $request->validate([
+            'prompt' => 'required|string|min:3|max:300',
+            'style'  => 'required|in:stencil,wildstyle,throw-up,piece',
+        ]);
+
+        $aiArt->update([
+            'prompt' => $validated['prompt'],
+            'style'  => $validated['style'],
+            'status' => AIArt::STATUS_QUEUED,
+            'error'  => null,
+        ]);
+
+        GenerateAiArt::dispatch($aiArt);
+
+        return response()->json(['id' => $aiArt->id, 'status' => AIArt::STATUS_QUEUED]);
     }
 
-    // GET /ai-arts/{aiArt}/status — JSON для поллинга JS-ом со страницы show
+    // AJAX: поллинг статуса
     public function status(AIArt $aiArt)
     {
+        abort_unless($aiArt->user_id === auth()->id(), 403);
+
         return response()->json([
             'status'    => $aiArt->status,
-            'image_url' => $aiArt->image_url,
             'error'     => $aiArt->error,
+            // ?v= — сбрасываем кэш браузера: при перегенерации файл перезаписывается под тем же именем
+            'image_url' => $aiArt->image_url
+                ? $aiArt->image_url . '?v=' . $aiArt->updated_at?->timestamp
+                : null,
+            'is_published' => $aiArt->is_published,
         ]);
     }
 
-    // POST /ai-arts/{aiArt}/place — «повесить» готовое граффити на карту.
-    // Вызывается, когда пользователь выбрал точку (lat/lng заполнены изначально NULL)
-    public function place(Request $request, AIArt $aiArt)
+    // Страница работы (публичная для опубликованных, автору — и для черновиков)
+    public function show(AIArt $aiArt)
     {
-        // вешать можно только то, что сгенерировано
-        if ($aiArt->status !== AIArt::STATUS_READY) {
-            return back()->with('error', 'Картинка ещё не готова');
+        $canView = $aiArt->is_published
+            || (auth()->check() && (auth()->id() === $aiArt->user_id || auth()->user()->isModerator()));
+        abort_unless($canView, 404);
+
+        return view('ai-arts.show', ['aiArt' => $aiArt->load('user')]);
+    }
+
+    // Публикация: без координат (в галерею) или с ними (переход к размещению)
+    public function publish(Request $request, AIArt $aiArt)
+    {
+        abort_unless($aiArt->user_id === auth()->id(), 403);
+        abort_unless($aiArt->status === AIArt::STATUS_READY, 422, 'Картинка ещё не сгенерирована');
+
+        // [4] Повторный publish для уже размещённой работы не сбрасывает
+        // request_status в pending. Если автор снова откроет форму размещения
+        // и поменяет точку, placeStore это сделает; но сама публикация
+        // изменений не требует. Если нужно «любое изменение → на модерацию»,
+        // лучше сбрасывать статус здесь или в отдельном update-методе.
+        if (!$aiArt->is_published) {
+            $aiArt->update(['is_published' => true, 'published_at' => now()]);
         }
+
+        if ($request->boolean('with_coords')) {
+            $target = route('ai-arts.place', $aiArt);
+        } else {
+            $target = route('ai-arts.index');
+        }
+
+        return $request->expectsJson()
+            ? response()->json(['redirect' => $target])
+            : redirect()->to($target);
+    }
+
+    // Карта с маркером для размещения
+    public function place(AIArt $aiArt)
+    {
+        abort_unless($aiArt->user_id === auth()->id(), 403);
+        abort_unless($aiArt->is_published, 403);
+
+        return view('ai-arts.place', ['aiArt' => $aiArt]);
+    }
+
+    // Сохранение координат + отправка на модерацию
+    public function placeStore(Request $request, AIArt $aiArt)
+    {
+        abort_unless($aiArt->user_id === auth()->id(), 403);
+        abort_unless($aiArt->is_published, 403);
 
         $validated = $request->validate([
             'lat'     => 'required|numeric|between:-90,90',
@@ -95,18 +148,66 @@ class AIArtController extends Controller
             'width_m' => 'nullable|numeric|between:0.5,20',
         ]);
 
-        Point::firstOrCreate(['lat' => $validated['lat'], 'lng' => $validated['lng']]);
-        $aiArt->update($validated);
+        // 7 знаков — точность в ~1 см, совпадает с форматом points.lat/lng
+        $lat = round($validated['lat'], 7);
+        $lng = round($validated['lng'], 7);
 
-        return redirect()->route('map')->with('success', 'Граффити размещено на карте');
+        Point::firstOrCreate(['lat' => $lat, 'lng' => $lng]);
+
+        $aiArt->update([
+            'lat'     => $lat,
+            'lng'     => $lng,
+            'heading' => $validated['heading'] ?? null,
+            'width_m' => $validated['width_m'] ?? $aiArt->width_m,
+            'request_status' => AIArt::REQUEST_PENDING,
+        ]);
+
+        return $request->expectsJson()
+            ? response()->json(['redirect' => route('ai-arts.show', $aiArt)])
+            : redirect()->route('ai-arts.show', $aiArt)->with('success', 'Граффити размещено и отправлено на модерацию');
     }
 
-    // DELETE /ai-arts/{aiArt} — по образцу вашего ArtController::destroy
+    // AR-предпросмотр (для автора — даже черновика)
+    public function ar(AIArt $aiArt)
+    {
+        abort_unless($aiArt->user_id === auth()->id() || $aiArt->is_published, 403);
+        abort_unless($aiArt->status === AIArt::STATUS_READY, 404, 'Картинка ещё не сгенерирована');
+
+        return view('ai-arts.ar', ['aiArt' => $aiArt]);
+    }
+
+    // iOS Quick Look: PNG -> USDZ через Python-сервис rembg
+    public function model(AIArt $aiArt)
+    {
+        abort_unless($aiArt->status === AIArt::STATUS_READY, 404);
+        abort_unless($aiArt->is_published || $aiArt->user_id === auth()->id(), 403);
+
+        if (!$aiArt->image_path || !Storage::disk('public')->exists($aiArt->image_path)) {
+            abort(404, 'Изображение не найдено');
+        }
+
+        $response = Http::timeout(60)
+            ->attach('file', Storage::disk('public')->get($aiArt->image_path), 'graffiti.png')
+            ->post(rtrim(config('services.rembg.url', 'http://rembg:8000'), '/') . '/usdz', [
+                'width' => max(0.5, min(20, (float) ($aiArt->width_m ?: 3.0))),
+            ]);
+
+        abort_if($response->failed(), 502, 'USDZ service error');
+
+        return response($response->body(), 200, [
+            'Content-Type' => 'model/vnd.usdz+zip',
+            'Content-Disposition' => 'inline; filename="graffiti-' . $aiArt->id . '.usdz"',
+        ]);
+    }
+
     public function destroy(AIArt $aiArt)
     {
         if ($aiArt->user_id !== auth()->id() && !auth()->user()->isModerator()) {
             abort(403, 'Недостаточно прав');
         }
+
+        collect([$aiArt->image_path, $aiArt->original_path])
+            ->filter()->each(fn ($p) => Storage::disk('public')->delete($p));
 
         $aiArt->delete();
 

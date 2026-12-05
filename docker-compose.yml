@@ -97,7 +97,7 @@ services:
             - laravel_network
         depends_on:
             - app
-        command: php artisan queue:work database --sleep=1 --tries=3
+        command: php artisan queue:work database --sleep=1 --tries=30 --timeout=240
 
     rembg:
         build: 
@@ -107,7 +107,7 @@ services:
         ports:
         - "9500:8000"
         volumes:
-        - rembg-models:/root/.u2net   # кэш модели, чтобы не качать 170 МБ при каждом старте 
+        - rembg-models:/root/.rembg   # кэш модели rembg, чтобы не качать 170 МБ при каждом старте
         networks:
         - laravel_network
 

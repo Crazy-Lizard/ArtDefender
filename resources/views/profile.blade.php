@@ -110,6 +110,17 @@
             width: auto;
             min-width: 125px;
         }
+
+        .profile-tabs { display: flex; gap: 10px; justify-content: center; margin: 15px 0 5px; }
+        .profile-tab {
+            height: 50px; min-width: 160px; border: 0; border-radius: 25px;
+            font-size: 20px; font-weight: bold; color: whitesmoke; cursor: pointer;
+            background: #502683; box-shadow: inset 0 0 10px black; padding: 0 24px;
+        }
+        .profile-tab.active {
+            background: linear-gradient(150deg, #dbb961 16.65%, #f2603e 50.78%, #b92136 84.58%);
+        }
+        .image-ai { max-width: 124px; max-height: 124px; }
     </style>
 
     {{--<div class="toggle">
@@ -123,7 +134,12 @@
         </label>
     </div>--}}
 
-    <div class="art-status-blocks slide-space">
+    <div class="profile-tabs">
+        <button type="button" class="profile-tab active" data-tab="arts-blocks">Арты</button>
+        <button type="button" class="profile-tab" data-tab="ai-blocks">AI-арты</button>
+    </div>
+
+    <div class="art-status-blocks slide-space" id="arts-blocks">
         <!-- Approved Arts -->
         <div class="status-block approved">
             <h3>Опубликованные арты: ({{ $approvedArts->count() }})</h3>
@@ -222,6 +238,93 @@
             @endif
         @endauth
     </div>
+
+    {{-- [19] Блок AI-артов почти полностью дублирует разметку обычных артов
+         (карточка, image-wrapper, ссылка). При следующем изменении придётся
+         править в двух местах. Лучше вынести карточку в
+         resources/views/components/art-card.blade.php и переиспользовать. --}}
+    <div class="art-status-blocks slide-space" id="ai-blocks" style="display: none;">
+        <div class="status-block approved">
+            <h3>Опубликованные AI-арты: ({{ $approvedAiArts->count() }})</h3>
+            @if($approvedAiArts->isNotEmpty())
+                <div class="arts-grid">
+                    @foreach($approvedAiArts as $a)
+                        <div class="card">
+                            <a href="{{ route('ai-arts.show', $a->id) }}">
+                                <div class="image-wrapper">
+                                    <img src="{{ $a->image_url }}?v={{ $a->updated_at?->timestamp }}"
+                                         class="image-ai" alt="{{ $a->prompt }}">
+                                </div>
+                            </a>
+                        </div>
+                    @endforeach
+                </div>
+            @else
+                <p class="no-arts">Нет опубликованных AI-артов</p>
+            @endif
+        </div>
+
+        @auth
+            @if (auth()->user()->id == $user->id)
+                <div class="status-block waiting">
+                    <h3>Модерирующиеся AI-арты: ({{ $pendingAiArts->count() }})</h3>
+                    @if($pendingAiArts->isNotEmpty())
+                        <div class="arts-grid">
+                            @foreach($pendingAiArts as $a)
+                                <div class="card">
+                                    <a href="{{ route('ai-arts.show', $a->id) }}">
+                                        <div class="image-wrapper">
+                                            <img src="{{ $a->image_url }}?v={{ $a->updated_at?->timestamp }}"
+                                                 class="image-ai" alt="{{ $a->prompt }}">
+                                        </div>
+                                    </a>
+                                </div>
+                            @endforeach
+                        </div>
+                    @else
+                        <p class="no-arts">Нет модерирующихся AI-артов</p>
+                    @endif
+                </div>
+
+                <div class="status-block rejected">
+                    <h3>Отклонённые AI-арты: ({{ $rejectedAiArts->count() }})</h3>
+                    @if($rejectedAiArts->isNotEmpty())
+                        <div class="arts-grid">
+                            @foreach($rejectedAiArts as $a)
+                                <div class="card">
+                                    <a href="{{ route('ai-arts.show', $a->id) }}">
+                                        <div class="image-wrapper">
+                                            <img src="{{ $a->image_url }}?v={{ $a->updated_at?->timestamp }}"
+                                                 class="image-ai" alt="{{ $a->prompt }}">
+                                        </div>
+                                    </a>
+                                </div>
+                            @endforeach
+                        </div>
+                    @else
+                        <p class="no-arts">Нет отклонённых AI-артов</p>
+                    @endif
+                </div>
+            @endif
+        @endauth
+    </div>
+
+    <script>
+        // [20] Вкладка не запоминается между перезагрузками и не отражена в URL,
+        // поэтому после F5 пользователь снова видит «Арты». Если это важно —
+        // храните выбор в location.hash/localStorage или сделайте серверные
+        // вкладки (?tab=ai), как в панели модерации. Плюс кнопкам не хватает
+        // aria-selected/role="tab" для доступности.
+        document.querySelectorAll('.profile-tab').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.profile-tab').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                document.getElementById('arts-blocks').style.display = 'none';
+                document.getElementById('ai-blocks').style.display = 'none';
+                document.getElementById(btn.dataset.tab).style.display = 'block';
+            });
+        });
+    </script>
 
     @auth
         @if(auth()->user()->isModerator())

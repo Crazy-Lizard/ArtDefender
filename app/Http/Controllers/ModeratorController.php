@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 
 use App\Models\ReportArt;
 use App\Models\Art;
+use App\Models\AIArt;
 
 class ModeratorController extends Controller
 {
@@ -49,6 +50,20 @@ class ModeratorController extends Controller
             'reports' => ReportArt::with(['user', 'art'])
                 ->where('status', 'pending')
                 ->orderBy('created_at', 'desc')
+                ->get(),
+            // [14] В инструкции фильтр только по is_published + pending + ready.
+            // Но при публикации «в галерею» без координат is_published тоже true,
+            // а request_status по умолчанию 'pending'. Такая работа попала бы в
+            // очередь модерации карты, хотя её никуда не размещали. Поэтому
+            // дополнительно требуем координаты. Долгосрочно правильнее сделать
+            // request_status nullable (NULL = «на карту не отправлялся»).
+            'aiArts' => AIArt::where('is_published', true)
+                ->where('request_status', 'pending')
+                ->where('status', AIArt::STATUS_READY)
+                ->whereNotNull('lat')
+                ->whereNotNull('lng')
+                ->with('user')
+                ->orderBy('created_at')
                 ->get(),
             'activeTab' => $activeTab
         ]);
@@ -108,5 +123,51 @@ class ModeratorController extends Controller
         $report->update(['status' => 'rejected']);
 
         return back()->with('success', 'Жалоба отклонена');
+    }
+
+    // --- Модерация AI-артов ---
+
+    public function aiModerate(AIArt $aiArt) {
+        if (!auth()->user()->isModerator()) {
+            return redirect()->route('map');
+        }
+        return view('ai-arts.moderate', ['aiArt' => $aiArt->load('user')]);
+    }
+
+    public function aiApprove(AIArt $aiArt) {
+        if (!auth()->user()->isModerator()) {
+            return redirect()->route('map');
+        }
+
+        // [15] Инструкция меняет только request_status и не проверяет состояние
+        // работы. По прямому URL можно «одобрить» черновик без картинки или
+        // работу, которую не размещали на карте. Проверяем инвариант здесь,
+        // а в идеале — вынести переходы состояний в метод модели/сервис
+        // (например, $aiArt->approve()) с валидацией допустимых статусов.
+        // [15a] Инструкция возвращает на /moderation без ?tab=ai, поэтому после
+        // решения модератор попадает на вкладку заявок и теряет контекст.
+        // Возвращаем на AI-вкладку; ещё лучше — back() с сохранением фильтров.
+        if ($aiArt->status !== AIArt::STATUS_READY || !$aiArt->is_placed) {
+            return redirect()->route('moderation', ['tab' => 'ai'])
+                ->with('error', 'Одобрить можно только готовую работу, размещённую на карте');
+        }
+
+        $aiArt->update(['request_status' => AIArt::REQUEST_APPROVED]);
+        return redirect()->route('moderation', ['tab' => 'ai'])->with('success', 'AI-арт одобрен');
+    }
+
+    public function aiReject(AIArt $aiArt) {
+        if (!auth()->user()->isModerator()) {
+            return redirect()->route('map');
+        }
+
+        // Та же проверка состояния, что и в aiApprove (см. [15]).
+        if ($aiArt->status !== AIArt::STATUS_READY || !$aiArt->is_placed) {
+            return redirect()->route('moderation', ['tab' => 'ai'])
+                ->with('error', 'Отклонить можно только готовую работу, размещённую на карте');
+        }
+
+        $aiArt->update(['request_status' => AIArt::REQUEST_REJECTED]);
+        return redirect()->route('moderation', ['tab' => 'ai'])->with('success', 'AI-арт отклонён');
     }
 }

@@ -7,6 +7,7 @@ use App\Http\Controllers\ArtController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ModeratorController;
 use App\Http\Controllers\CommentController;
+use App\Http\Controllers\AIArtController;
 
 Route::get('/', function () {
     return view('welcome');
@@ -42,6 +43,15 @@ Route::group(['middleware' => ['auth']], function () {
     Route::get('/arts/{art}/moderate', [ModeratorController::class, 'artModerate'])->name('arts.moderate');
     Route::put('/arts/{art}/approve', [ModeratorController::class, 'artApprove'])->name('arts.approve');
     Route::put('/arts/{art}/reject', [ModeratorController::class, 'artReject'])->name('arts.reject');
+
+    // Модерация AI-артов.
+    // [13] Проверка «модератор ли это» живёт внутри контроллера, как в остальном
+    // проекте. Это работает, но легко забыть в новом методе. Надёжнее — policy
+    // + middleware('can:moderate,aiArt') или отдельный middleware isModerator,
+    // тогда проверка не дублируется и не зависит от дисциплины разработчика.
+    Route::get('/moderation/ai/{aiArt}', [ModeratorController::class, 'aiModerate'])->name('ai-arts.moderate');
+    Route::put('/moderation/ai/{aiArt}/approve', [ModeratorController::class, 'aiApprove'])->name('ai-arts.approve');
+    Route::put('/moderation/ai/{aiArt}/reject', [ModeratorController::class, 'aiReject'])->name('ai-arts.reject');
     
     Route::get('/arts/{art}/report', [ModeratorController::class, 'artReportCreate'])->name('reports.create');
     Route::post('/arts/{art}/report', [ModeratorController::class, 'artReportStore'])->name('reports.store');
@@ -58,13 +68,25 @@ Route::group(['middleware' => ['auth']], function () {
 Route::get('/arts/{art}', [ArtController::class, 'show'])->name('art.show');
 
 
-use App\Http\Controllers\AIArtController;
+// Публичные: галерея и страница работы
+Route::get('/ai-arts', [AIArtController::class, 'index'])->name('ai-arts.index');
+Route::get('/ai-arts/create', [AIArtController::class, 'create'])->middleware('auth')->name('ai-arts.create');
+Route::get('/ai-arts/{aiArt}', [AIArtController::class, 'show'])->name('ai-arts.show');
 
-Route::resource('ai-arts', AIArtController::class)
-    ->only(['index', 'create', 'store', 'show', 'destroy'])
-    ->middleware('auth');
+// USDZ-модель для iOS Quick Look (публичная, но контроллер проверяет права)
+Route::get('/ai-arts/{aiArt}/model.usdz', [AIArtController::class, 'model'])->name('ai-arts.model');
 
-// кастомные роуты (в resource они не входят)
-Route::get('ai-arts/{aiArt}/status', [AIArtController::class, 'status'])->name('ai-arts.status');
-Route::post('ai-arts/{aiArt}/place', [AIArtController::class, 'place'])
-    ->middleware('auth')->name('ai-arts.place');
+// Авторизованные
+Route::middleware('auth')->group(function () {
+    Route::post('/ai-arts', [AIArtController::class, 'store'])
+        ->middleware('throttle:10,1')->name('ai-arts.store');
+    Route::delete('/ai-arts/{aiArt}', [AIArtController::class, 'destroy'])->name('ai-arts.destroy');
+
+    Route::get('/ai-arts/{aiArt}/status', [AIArtController::class, 'status'])->name('ai-arts.status');
+    Route::post('/ai-arts/{aiArt}/regenerate', [AIArtController::class, 'regenerate'])
+        ->middleware('throttle:10,1')->name('ai-arts.regenerate');
+    Route::post('/ai-arts/{aiArt}/publish', [AIArtController::class, 'publish'])->name('ai-arts.publish');
+    Route::get('/ai-arts/{aiArt}/place', [AIArtController::class, 'place'])->name('ai-arts.place');
+    Route::post('/ai-arts/{aiArt}/place', [AIArtController::class, 'placeStore'])->name('ai-arts.place-store');
+    Route::get('/ai-arts/{aiArt}/ar', [AIArtController::class, 'ar'])->name('ai-arts.ar');
+});

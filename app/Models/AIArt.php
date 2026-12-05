@@ -4,7 +4,6 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Facades\Storage;
 
 class AIArt extends Model
 {
@@ -17,29 +16,41 @@ class AIArt extends Model
      */
     protected $table = 'ai_arts';
 
+    // Статусы конвейера генерации
+    public const STATUS_QUEUED     = 'queued';
+    public const STATUS_GENERATING = 'generating';
+    public const STATUS_CUTTING    = 'cutting';
+    public const STATUS_READY      = 'ready';
+    public const STATUS_FAILED     = 'failed';
+
+    // Статусы модерации (актуальны только после привязки к карте)
+    // [12] Значение по умолчанию 'pending' смешивает два разных состояния:
+    // «работа ещё не отправлена на карту» и «отправлена и ждёт модератора».
+    // is_placed их частично различает, но выборка «все pending» будет включать
+    // черновики и галерейные работы. Лучше сделать request_status nullable
+    // (NULL = не отправлялся) или завести отдельный draft-статус.
+    public const REQUEST_PENDING  = 'pending';
+    public const REQUEST_APPROVED = 'approved';
+    public const REQUEST_REJECTED = 'rejected';
+
     protected $fillable = [
         'prompt', 'style', 'model', 'seed', 'parameters',
         'image_path', 'original_path',
         'lat', 'lng', 'heading', 'altitude', 'width_m',
         'status', 'error', 'user_id',
+        'is_published', 'request_status', 'published_at',
     ];
 
     protected $casts = [
-        'parameters' => 'array',     // json <-> PHP-массив автоматически
-        'seed'       => 'integer',
-        'altitude'   => 'decimal:2',
-        'width_m'    => 'decimal:2',
+        'parameters'    => 'array',
+        'seed'          => 'integer',
+        'altitude'      => 'decimal:2',
+        'width_m'       => 'decimal:2',
+        'is_published'  => 'boolean',
+        'published_at'  => 'datetime',
     ];
 
-    // Добавляются к JSON-представлению модели (удобно для fetch/поллинга)
     protected $appends = ['image_url', 'original_url', 'is_placed'];
-
-    // --- Статусы конвейера генерации (константы вместо магических строк) ---
-    public const STATUS_QUEUED     = 'queued';     // в очереди
-    public const STATUS_GENERATING = 'generating'; // нейросеть рисует
-    public const STATUS_CUTTING    = 'cutting';    // вырезаем фон
-    public const STATUS_READY      = 'ready';      // готово
-    public const STATUS_FAILED     = 'failed';     // упало, error заполнен
 
     // --- Связи ---
 
@@ -48,7 +59,23 @@ class AIArt extends Model
         return $this->belongsTo(User::class);
     }
 
-    // Связь с точкой по составному ключу — по аналогии с вашей моделью Art
+    /**
+     * [1] ВНИМАНИЕ: Laravel НЕ поддерживает составные ключи в belongsTo().
+     * Сигнатура belongsTo($related, $foreignKey, $ownerKey) принимает строки,
+     * а массив игнорируется/ломает построение запроса. Связь `point` не будет
+     * работать как ожидается. Сейчас она нигде не используется, поэтому
+     * оставлена для совместимости. Лучше заменить её на явный метод:
+     *
+     *   public function point()
+     *   {
+     *       return Point::query()
+     *           ->where('lat', $this->lat)
+     *           ->where('lng', $this->lng)
+     *           ->first();
+     *   }
+     *
+     * либо не использовать связь и обращаться к Point напрямую.
+     */
     public function point()
     {
         return $this->belongsTo(Point::class, ['lat', 'lng'], ['lat', 'lng']);
@@ -56,33 +83,47 @@ class AIArt extends Model
 
     // --- Аксессоры ---
 
-    // Полный URL итоговой картинки (NULL, пока не сгенерирована)
     public function getImageUrlAttribute(): ?string
     {
-        return $this->image_path ? Storage::url($this->image_path) : null;
+        // [10] Файлы пишутся на диск 'public'. Storage::disk('public')->url()
+        // строит URL от APP_URL и ломается, если реальный origin отличается
+        // (например, локально сайт на :8080, а APP_URL=http://localhost).
+        // asset() берёт текущий origin и совпадает с тем, как карта уже строит
+        // ссылки на картинки. Долгосрочно лучше выровнять APP_URL и использовать
+        // Storage::disk('public')->url() (или CDN), чтобы не было ручной склейки.
+        return $this->image_path ? asset('storage/' . ltrim($this->image_path, '/')) : null;
     }
 
     public function getOriginalUrlAttribute(): ?string
     {
-        return $this->original_path ? Storage::url($this->original_path) : null;
+        return $this->original_path ? asset('storage/' . ltrim($this->original_path, '/')) : null;
     }
 
-    // Размещено ли на карте
     public function getIsPlacedAttribute(): bool
     {
         return $this->lat !== null && $this->lng !== null;
     }
 
-    // --- Скоупы (переиспользуемые куски запросов) ---
+    // --- Скоупы ---
 
     public function scopeReady($query)
     {
         return $query->where('status', self::STATUS_READY);
     }
 
-    // для слоя на OSM-карте: только размещённые и с готовой картинкой
+    public function scopePublished($query)
+    {
+        return $query->where('is_published', true);
+    }
+
+    // Только то, что должно попадать на общую карту
     public function scopeForMap($query)
     {
-        return $query->ready()->whereNotNull('lat')->whereNotNull('lng');
+        return $query->published()
+            ->where('request_status', self::REQUEST_APPROVED)
+            ->where('status', self::STATUS_READY)
+            ->whereNotNull('image_path')
+            ->whereNotNull('lat')
+            ->whereNotNull('lng');
     }
 }

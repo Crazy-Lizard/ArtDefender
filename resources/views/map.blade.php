@@ -33,6 +33,12 @@
     @auth
         <a id="startBtn" class="bottom-interface"><img src="{{ asset('icons/black/plus-black.png') }}"></a>
 
+        <a id="aiBtn" class="bottom-interface" href="{{ route('ai-arts.create') }}"
+           style="right: 100px; display: grid; place-items: center; font-size: 22px;
+                  font-weight: bold; color: whitesmoke; text-decoration: none;
+                  background: linear-gradient(150deg, #dbb961 16.65%, #f2603e 50.78%, #b92136 84.58%);
+                  border-radius: 50%;">AI</a>
+
         <a id="cancelBtn" class="bottom-interface" style="display: none; right: 100px;"><img src="{{ asset('icons/black/cross-black.png') }}"></a>
         <a id="confirmBtn" class="bottom-interface" style="display: none;"><img src="{{ asset('icons/black/tick-black.png') }}"></a>
     @endauth
@@ -51,7 +57,18 @@
 
         @foreach ($locations as $location)
             (function() {
-                const marker = L.marker([{{ $location['lat'] }}, {{ $location['lng'] }}]);
+                @if(!empty($location['is_ai']))
+                    const marker = L.marker([{{ $location['lat'] }}, {{ $location['lng'] }}], {
+                        icon: L.divIcon({
+                            className: '',
+                            html: '<img src="{{ asset('storage/' . $location['image_url']) }}" style="width:54px;height:54px;object-fit:contain;filter:drop-shadow(0 2px 6px rgba(0,0,0,.7));">',
+                            iconSize: [54, 54],
+                            iconAnchor: [27, 27]
+                        })
+                    });
+                @else
+                    const marker = L.marker([{{ $location['lat'] }}, {{ $location['lng'] }}]);
+                @endif
                 const popupContent = `
                     <div class="leaflet-popup-content">
                         @if($location['image_url'])
@@ -114,7 +131,9 @@
                 });
                 
                 marker.on('click', function() {
-                    window.location.href = "{{ route('art.show', $location['id']) }}";
+                    window.location.href = "{{ !empty($location['is_ai'])
+                        ? route('ai-arts.show', $location['id'])
+                        : route('art.show', $location['id']) }}";
                 });
                 
                 marker.addTo(map);
@@ -130,6 +149,7 @@
             document.getElementById('confirmBtn').style.display = 'block';
             document.getElementById('cancelBtn').style.display = 'block';
             document.getElementById('startBtn').style.display = 'none';
+            document.getElementById('aiBtn').style.display = 'none';
         });
         
         document.getElementById('cancelBtn').addEventListener('click', () => {
@@ -137,6 +157,7 @@
             document.getElementById('confirmBtn').style.display = 'none';
             document.getElementById('cancelBtn').style.display = 'none';
             document.getElementById('startBtn').style.display = 'block';
+            document.getElementById('aiBtn').style.display = 'grid';
             
             if(marker) {
                 map.removeLayer(marker);
