@@ -71,6 +71,7 @@ Route::get('/arts/{art}', [ArtController::class, 'show'])->name('art.show');
 // Публичные: галерея и страница работы
 Route::get('/ai-arts', [AIArtController::class, 'index'])->name('ai-arts.index');
 Route::get('/ai-arts/create', [AIArtController::class, 'create'])->middleware('auth')->name('ai-arts.create');
+Route::get('/ai-arts/models/status', [AIArtController::class, 'modelsStatus'])->middleware('auth')->name('ai-arts.models');
 Route::get('/ai-arts/{aiArt}', [AIArtController::class, 'show'])->name('ai-arts.show');
 
 // USDZ-модель для iOS Quick Look (публичная, но контроллер проверяет права)

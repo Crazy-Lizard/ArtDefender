@@ -111,11 +111,60 @@ services:
         networks:
         - laravel_network
 
+    # Локальный сервис дообученной модели (SD 1.5 + LoRA).
+    # Первый /generate лениво скачивает веса в том graffiti-model-cache.
+    graffiti-model:
+        build:
+            context: ./docker/graffiti-model
+            dockerfile: Dockerfile
+        container_name: artdefender-graffiti-model
+        restart: unless-stopped
+        ports:
+            - "9600:8000"
+        environment:
+            GRAFFITI_MODEL_DEMO: ${GRAFFITI_MODEL_DEMO:-0}
+            GRAFFITI_BASE_MODEL: ${GRAFFITI_BASE_MODEL:-Lykon/dreamshaper-8-lcm}
+            GRAFFITI_MODEL_NAME: ${GRAFFITI_MODEL_NAME:-graffiti-lora-v2}
+            GRAFFITI_LORA_PATH: ${GRAFFITI_LORA_PATH:-/models/graffiti-lora-v2}
+            GRAFFITI_LORA_REPO: ${GRAFFITI_LORA_REPO:-}
+            GRAFFITI_LORA_WEIGHT: ${GRAFFITI_LORA_WEIGHT:-}
+            GRAFFITI_TRIGGER: ${GRAFFITI_TRIGGER:-graffiti_style}
+            GRAFFITI_SCHEDULER: ${GRAFFITI_SCHEDULER:-dpm}
+            GRAFFITI_NEGATIVE_PROMPT: ${GRAFFITI_NEGATIVE_PROMPT:-}
+            GRAFFITI_LORA_SCALE: ${GRAFFITI_LORA_SCALE:-0.8}
+            GRAFFITI_STEPS: ${GRAFFITI_STEPS:-15}
+            GRAFFITI_GUIDANCE: ${GRAFFITI_GUIDANCE:-5.0}
+            GRAFFITI_CPU_THREADS: ${GRAFFITI_CPU_THREADS:-10}
+            GRAFFITI_MODEL_TOKEN: ${GRAFFITI_MODEL_TOKEN:-}
+            HF_HOME: /cache/hf
+            TRANSFORMERS_CACHE: /cache/hf
+        volumes:
+            - graffiti-model-cache:/cache
+            - ./docker/graffiti-model/models:/models:ro
+        networks:
+            - laravel_network
+
+    # Отдельный воркер для долгих локальных генераций: не блокирует API-очередь.
+    queue-worker-graffiti:
+        build:
+            context: .
+            dockerfile: Dockerfile
+        container_name: artdefender-queue-worker-graffiti
+        restart: unless-stopped
+        volumes:
+            - ./:/var/www/html:rw,delegated
+        networks:
+            - laravel_network
+        depends_on:
+            - app
+        command: php artisan queue:work database --queue=graffiti --sleep=1 --tries=30 --timeout=900
+
 
 volumes:
     db_data:
     pgadmin_data:
     rembg-models:
+    graffiti-model-cache:
 
 networks:
     laravel_network:

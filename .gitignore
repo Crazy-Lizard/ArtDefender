@@ -21,3 +21,10 @@ yarn-error.log
 /.nova
 /.vscode
 /.zed
+
+# Fine-tuned graffiti model: веса и датасет не коммитим
+/docker/graffiti-model/models/*
+!/docker/graffiti-model/models/README.md
+/docker/graffiti-model/dataset/*
+!/docker/graffiti-model/dataset/README.md
+/docker/graffiti-model/__pycache__/

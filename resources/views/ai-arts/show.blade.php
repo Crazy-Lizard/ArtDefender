@@ -47,6 +47,7 @@
             <div class="card-body" style="text-align: left; width: 372px;">
                 <p><b>Промпт:</b> {{ $aiArt->prompt }}</p>
                 <p><b>Стиль:</b> {{ $aiArt->style }}</p>
+                <p><b>Генерация:</b> {{ $aiArt->generation_backend_label }}@if ($aiArt->model) ({{ $aiArt->model }})@endif</p>
                 <p><b>Автор:</b>
                     <a href="/profile/{{ $aiArt->user_id }}" style="color: whitesmoke;">{{ $aiArt->user->name }}</a>
                 </p>

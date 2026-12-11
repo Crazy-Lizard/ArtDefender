@@ -23,6 +23,11 @@ class AIArt extends Model
     public const STATUS_READY      = 'ready';
     public const STATUS_FAILED     = 'failed';
 
+    // Маршрут генерации. Не путать с полем `model`: там хранится фактическая
+    // модель, которая нарисовала картинку, а здесь — выбор пользователя.
+    public const BACKEND_API        = 'api';
+    public const BACKEND_FINE_TUNED = 'fine_tuned';
+
     // Статусы модерации (актуальны только после привязки к карте)
     // [12] Значение по умолчанию 'pending' смешивает два разных состояния:
     // «работа ещё не отправлена на карту» и «отправлена и ждёт модератора».
@@ -39,6 +44,7 @@ class AIArt extends Model
         'lat', 'lng', 'heading', 'altitude', 'width_m',
         'status', 'error', 'user_id',
         'is_published', 'request_status', 'published_at',
+        'generation_backend',
     ];
 
     protected $casts = [
@@ -51,6 +57,32 @@ class AIArt extends Model
     ];
 
     protected $appends = ['image_url', 'original_url', 'is_placed'];
+
+    /**
+     * Варианты для селектора на форме создания. Держим подписи в модели,
+     * чтобы контроллер и представление не дублировали строки.
+     */
+    public static function backendOptions(): array
+    {
+        return [
+            self::BACKEND_API => [
+                'label'       => 'Текущая API-модель',
+                'description' => 'Внешний сервис Pollinations. Быстро, без своей GPU, но зависит от лимитов API.',
+            ],
+            self::BACKEND_FINE_TUNED => [
+                'label'       => 'Дообученная Graffiti LoRA',
+                'description' => 'Локальная SD 1.5 + LoRA на нашем сервере. Дольше, зато обучена на граффити.',
+            ],
+        ];
+    }
+
+    public function getGenerationBackendLabelAttribute(): string
+    {
+        $options = self::backendOptions();
+
+        return $options[$this->generation_backend]['label']
+            ?? $options[self::BACKEND_API]['label'];
+    }
 
     // --- Связи ---
 

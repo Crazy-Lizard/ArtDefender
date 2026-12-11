@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Jobs\GenerateAiArt;
 use App\Models\AIArt;
 use App\Models\Point;
+use App\Services\GraffitiModel\FineTunedGraffitiClient;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class AIArtController extends Controller
 {
@@ -28,7 +30,42 @@ class AIArtController extends Controller
     // Форма-генератор
     public function create()
     {
-        return view('ai-arts.create');
+        return view('ai-arts.create', [
+            'backends' => $this->availableBackends(),
+        ]);
+    }
+
+    /**
+     * AJAX-статус моделей для селектора на форме. Проверка сервиса
+     * не блокирует создание работы: даже если он лежит, пользователь
+     * увидит предупреждение, а job сам повторит запрос.
+     */
+    public function modelsStatus(FineTunedGraffitiClient $client)
+    {
+        $fineTuned = $client->status();
+        $options = AIArt::backendOptions();
+
+        return response()->json([
+            'models' => [
+                [
+                    'id'        => AIArt::BACKEND_API,
+                    'label'     => $options[AIArt::BACKEND_API]['label'],
+                    'available' => true,
+                    'demo'      => false,
+                    'detail'    => filled(config('services.pollinations.token'))
+                        ? 'Платный тариф Pollinations.'
+                        : 'Бесплатный лимит: 1 изображение / '
+                            . (int) config('services.pollinations.free_cooldown', 46) . ' с.',
+                ],
+                [
+                    'id'        => AIArt::BACKEND_FINE_TUNED,
+                    'label'     => $options[AIArt::BACKEND_FINE_TUNED]['label'],
+                    'available' => $client->enabled() && ($fineTuned['available'] ?? false),
+                    'demo'      => (bool) ($fineTuned['demo'] ?? false),
+                    'detail'    => $fineTuned['detail'] ?? null,
+                ],
+            ],
+        ]);
     }
 
     // AJAX: создать черновик и запустить генерацию
@@ -37,6 +74,7 @@ class AIArtController extends Controller
         $validated = $request->validate([
             'prompt' => 'required|string|min:3|max:300',
             'style'  => 'required|in:stencil,wildstyle,throw-up,piece',
+            'generation_backend' => ['nullable', Rule::in(array_keys($this->availableBackends()))],
         ]);
 
         $aiArt = AIArt::create([
@@ -44,6 +82,7 @@ class AIArtController extends Controller
             'prompt'  => $validated['prompt'],
             'style'   => $validated['style'],
             'status'  => AIArt::STATUS_QUEUED,
+            'generation_backend' => $validated['generation_backend'] ?? AIArt::BACKEND_API,
         ]);
 
         GenerateAiArt::dispatch($aiArt);
@@ -60,6 +99,7 @@ class AIArtController extends Controller
         $validated = $request->validate([
             'prompt' => 'required|string|min:3|max:300',
             'style'  => 'required|in:stencil,wildstyle,throw-up,piece',
+            'generation_backend' => ['nullable', Rule::in(array_keys($this->availableBackends()))],
         ]);
 
         $aiArt->update([
@@ -67,6 +107,7 @@ class AIArtController extends Controller
             'style'  => $validated['style'],
             'status' => AIArt::STATUS_QUEUED,
             'error'  => null,
+            'generation_backend' => $validated['generation_backend'] ?? $aiArt->generation_backend,
         ]);
 
         GenerateAiArt::dispatch($aiArt);
@@ -87,6 +128,9 @@ class AIArtController extends Controller
                 ? $aiArt->image_url . '?v=' . $aiArt->updated_at?->timestamp
                 : null,
             'is_published' => $aiArt->is_published,
+            'generation_backend' => $aiArt->generation_backend,
+            'generation_backend_label' => $aiArt->generation_backend_label,
+            'model' => $aiArt->model,
         ]);
     }
 
@@ -198,6 +242,21 @@ class AIArtController extends Controller
             'Content-Type' => 'model/vnd.usdz+zip',
             'Content-Disposition' => 'inline; filename="graffiti-' . $aiArt->id . '.usdz"',
         ]);
+    }
+
+    /**
+     * Список бэкендов, доступных для формы и валидации. Если сервис
+     * выключен в конфиге, вариант fine_tuned не принимается даже вручную.
+     */
+    private function availableBackends(): array
+    {
+        $backends = AIArt::backendOptions();
+
+        if (!config('services.graffiti_model.enabled', true)) {
+            unset($backends[AIArt::BACKEND_FINE_TUNED]);
+        }
+
+        return $backends;
     }
 
     public function destroy(AIArt $aiArt)

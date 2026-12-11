@@ -34,6 +34,35 @@ return [
         'url' => env('REMBG_URL', 'http://rembg:8000'),
     ],
 
+    'graffiti_model' => [
+        // Локальный сервис дообученной модели (docker/graffiti-model).
+        'url' => env('GRAFFITI_MODEL_URL', 'http://graffiti-model:8000'),
+
+        // [30] env() возвращает строку, поэтому "false" из .env было бы
+        // truthy-значением. FILTER_VALIDATE_BOOLEAN корректно понимает
+        // false/0/off/no и true/1/on/yes.
+        'enabled' => filter_var(env('GRAFFITI_MODEL_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+
+        // Долгий таймаут: первый запрос скачивает базовые веса и грузит SD 1.5
+        // в память, а на CPU генерация может занимать минуты.
+        'timeout' => env('GRAFFITI_MODEL_TIMEOUT', 840),
+
+        // Отдельная очередь, чтобы долгая локальная генерация не блокировала
+        // быстрые API-запросы.
+        'queue' => env('GRAFFITI_MODEL_QUEUE', 'graffiti'),
+
+        // Имя фактической модели для поля ai_arts.model.
+        'name' => env('GRAFFITI_MODEL_NAME', 'graffiti-lora'),
+
+        // Необязательный общий секрет для /generate и /warmup.
+        'token' => env('GRAFFITI_MODEL_TOKEN'),
+
+        // SD 1.5 native resolution. Можно поднять через .env, но на CPU
+        // 768/1024 заметно медленнее.
+        'width' => env('GRAFFITI_MODEL_WIDTH', 512),
+        'height' => env('GRAFFITI_MODEL_HEIGHT', 512),
+    ],
+
     'pollinations' => [
         // Optional secret key from https://enter.pollinations.ai/keys.
         // With a key requests go to gen.pollinations.ai and the free 45s limit is gone.
