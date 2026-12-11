@@ -65,7 +65,7 @@
         <div id="start-ui">
             <h1>Смотреть в AR</h1>
             <button type="button" id="btn-xr" class="form-btn main-btn" style="display:none">
-                AR с распознаванием поверхностей
+                AR: нанести граффити на поверхность
             </button>
             {{-- [23] Quick Look требует <img> внутри <a rel="ar">, поэтому
                  внутри ссылки лежит превью работы, а не только текст. --}}
@@ -114,18 +114,75 @@
             }
             if (xrOK) {
                 $('btn-xr').style.display = 'block';
-                status.textContent = 'Браузер поддерживает WebXR — граффити можно поставить на реальную поверхность тапом.';
+                status.textContent = 'Браузер поддерживает WebXR — граффити можно поставить на стену или пол.';
             } else if (isIOS) {
                 $('btn-ios').style.display = 'flex';
                 status.textContent = 'На iPhone AR откроется в нативном просмотрщике Apple — наведите камеру на поверхность.';
             } else {
-                status.textContent = 'Этот браузер не поддерживает AR с поверхностями — доступен предпросмотр поверх камеры.';
+                status.textContent = 'Этот браузер не поддерживает AR с распознаванием поверхностей — доступен только предпросмотр поверх камеры.';
             }
         })();
 
         // ---------- 2. Уровень 1: WebXR + hit-test ----------
         let renderer, scene, camera, reticle, graffiti, hitTestSource = null, xrSession = null;
         let baseQuat = null;
+
+        // [44] Hit-test отдаёт и стены, и пол. Пол оставляем рабочим, но
+        // ориентацию строим от нормали конкретной поверхности: на стене
+        // рисунок должен стоять вертикально, на полу — лежать плоско.
+        const HORIZONTAL_LIMIT = 0.9; // |normal.y| > 0.9 — почти горизонтальная поверхность
+        let lastHitPos = new THREE.Vector3();
+        let lastHitNormal = new THREE.Vector3();
+        let lastHitQuat = new THREE.Quaternion();
+        let hitPoseValid = false;
+        let surfaceFound = false;
+        const _poseMatrix = new THREE.Matrix4();
+        const _poseNormal = new THREE.Vector3();
+        const _viewPos = new THREE.Vector3();
+        const _toView = new THREE.Vector3();
+        const _surfaceToView = new THREE.Vector3();
+        const _up = new THREE.Vector3();
+        const _right = new THREE.Vector3();
+        const _basis = new THREE.Matrix4();
+
+        function readPoseNormal(pose) {
+            _poseMatrix.fromArray(pose.transform.matrix);
+            return _poseNormal.setFromMatrixColumn(_poseMatrix, 1).normalize();
+        }
+
+        function surfaceQuaternion(normal, hitPos, viewerPos, out) {
+            // [44] Для стены верх — мировая вертикаль, спроецированная на
+            // плоскость. Для пола эта проекция вырождается, поэтому верх
+            // берём от направления на камеру: рисунок читается с той
+            // стороны, откуда пользователь смотрит, и лежит ровно.
+            _up.set(0, 1, 0).addScaledVector(normal, -normal.y);
+            if (Math.abs(normal.y) > HORIZONTAL_LIMIT) {
+                _surfaceToView.copy(viewerPos).sub(hitPos);
+                _up.copy(_surfaceToView).addScaledVector(normal, -_surfaceToView.dot(normal));
+                if (_up.lengthSq() < 1e-6) {
+                    // Камера строго над точкой: верх выбираем по мировому -Z.
+                    _up.set(0, 0, -1).addScaledVector(normal, normal.z);
+                }
+                _up.normalize().negate();
+            } else {
+                _up.normalize();
+            }
+            _right.crossVectors(_up, normal).normalize();
+            _basis.makeBasis(_right, _up, normal);
+            return out.setFromRotationMatrix(_basis);
+        }
+
+        function setSurfaceState(found) {
+            if (surfaceFound === found) return;
+            surfaceFound = found;
+            if (found) {
+                badge.textContent = 'AR: поверхность найдена';
+                hint.textContent = 'Поверхность найдена. Наведите круг на нужное место и тапните.';
+            } else {
+                badge.textContent = 'AR: наведите на поверхность';
+                hint.textContent = 'Ищу поверхность… Наведите камеру на стену или пол.';
+            }
+        }
 
         function buildScene() {
             renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -143,11 +200,12 @@
                 const mat = new THREE.MeshBasicMaterial({
                     map: tex, transparent: true, alphaTest: 0.05, side: THREE.DoubleSide
                 });
-                // [24] PlaneGeometry лежит в XY с нормалью +Z. Hit-test pose
-                // ориентирует +Y по нормали поверхности, поэтому поворачиваем
-                // плоскость в XZ: иначе граффити встанет поперёк стены/пола.
+                // [44] PlaneGeometry лежит в XY с нормалью +Z. Ориентацию
+                // задаём кватернионом поверхности: нормаль смотрит на камеру,
+                // локальный +Y — вверх по стене или от камеры на полу.
+                // Поэтому не поворачиваем геометрию в XZ и не наследуем
+                // произвольный крен hit-позы.
                 const geometry = new THREE.PlaneGeometry(WIDTH_M, WIDTH_M * aspect);
-                geometry.rotateX(-Math.PI / 2);
                 graffiti = new THREE.Mesh(geometry, mat);
                 graffiti.visible = false;
                 scene.add(graffiti);
@@ -156,10 +214,9 @@
             });
 
             reticle = new THREE.Mesh(
-                new THREE.RingGeometry(0.07, 0.09, 32).rotateX(-Math.PI / 2),
+                new THREE.RingGeometry(0.07, 0.09, 32),
                 new THREE.MeshBasicMaterial({ color: 0x43e6b1 })
             );
-            reticle.matrixAutoUpdate = false;
             reticle.visible = false;
             scene.add(reticle);
 
@@ -168,8 +225,10 @@
             });
             $('ctrl-rot').addEventListener('input', e => {
                 if (!graffiti || !baseQuat) return;
+                // [44] Локальная +Z — нормаль поверхности, поэтому поворот
+                // выполняется вокруг нормали и не отрывает рисунок от неё.
                 const q = new THREE.Quaternion().setFromAxisAngle(
-                    new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(parseFloat(e.target.value)));
+                    new THREE.Vector3(0, 0, 1), THREE.MathUtils.degToRad(parseFloat(e.target.value)));
                 graffiti.quaternion.copy(baseQuat).multiply(q);
             });
         }
@@ -205,39 +264,73 @@
 
                 controls.style.display = 'flex';
                 btnExit.style.display = 'block';
-                badge.textContent = 'AR: найдите поверхность';
+                badge.textContent = 'AR: наведите на поверхность';
                 hint.style.display = 'block';
-                hint.textContent = 'Водите камерой, чтобы найти поверхность (пол/стена). Зелёный круг — место установки. Тапните, чтобы поставить.';
+                hint.textContent = 'Наведите камеру на стену или пол. Зелёный круг появится на распознанной поверхности.';
+                surfaceFound = false;
+                hitPoseValid = false;
 
                 xrSession.addEventListener('select', () => {
                     if (performance.now() - lastOverlayInteraction < 500) return;
-                    if (!reticle.visible || !graffiti) return;
-                    const pos = new THREE.Vector3(), scl = new THREE.Vector3();
-                    baseQuat = new THREE.Quaternion();
-                    reticle.matrix.decompose(pos, baseQuat, scl);
-                    graffiti.position.copy(pos);
+                    if (!graffiti) {
+                        hint.textContent = 'Изображение ещё загружается, подождите секунду и тапните снова.';
+                        return;
+                    }
+                    if (!hitPoseValid) {
+                        hint.textContent = 'Поверхность не найдена. Наведите камеру на стену или пол и тапните ещё раз.';
+                        return;
+                    }
+                    graffiti.position.copy(lastHitPos).addScaledVector(lastHitNormal, 0.02);
+                    baseQuat = lastHitQuat.clone();
                     graffiti.quaternion.copy(baseQuat);
-                    // [24] После rotateX нормаль плоскости — +Y, а не +Z.
-                    const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(baseQuat);
-                    graffiti.position.add(normal.multiplyScalar(0.02));
                     graffiti.visible = true;
                     $('ctrl-rot').value = 0;
                     badge.textContent = 'AR: граффити установлено';
-                    hint.textContent = 'Тапните ещё раз, чтобы переставить. Размер и поворот — ползунки внизу.';
+                    hint.textContent = 'Тапните по поверхности ещё раз, чтобы переставить. Размер и поворот — ползунки внизу.';
                 });
 
                 renderer.setAnimationLoop((time, frame) => {
                     if (frame && hitTestSource) {
+                        const refSpace = renderer.xr.getReferenceSpace();
                         const hits = frame.getHitTestResults(hitTestSource);
-                        if (hits.length) {
-                            const pose = hits[0].getPose(renderer.xr.getReferenceSpace());
+                        let bestPose = null;
+
+                        // hits отсортированы по расстоянию: берём ближайшую
+                        // поверхность под лучом — стену или пол.
+                        for (const hit of hits) {
+                            const pose = hit.getPose(refSpace);
                             if (pose) {
-                                reticle.visible = true;
-                                reticle.matrix.fromArray(pose.transform.matrix);
-                                reticle.matrixWorldNeedsUpdate = true;
+                                bestPose = pose;
+                                break;
                             }
+                        }
+
+                        if (bestPose) {
+                            lastHitPos.setFromMatrixPosition(_poseMatrix.fromArray(bestPose.transform.matrix));
+                            lastHitNormal.copy(readPoseNormal(bestPose));
+
+                            // Нормаль должна смотреть в сторону камеры, иначе
+                            // рисунок окажется за поверхностью и будет виден с изнанки.
+                            const viewerPose = frame.getViewerPose(refSpace);
+                            if (viewerPose) {
+                                _viewPos.setFromMatrixPosition(_poseMatrix.fromArray(viewerPose.transform.matrix));
+                            } else {
+                                camera.getWorldPosition(_viewPos);
+                            }
+                            if (lastHitNormal.dot(_toView.copy(_viewPos).sub(lastHitPos)) < 0) {
+                                lastHitNormal.negate();
+                            }
+
+                            surfaceQuaternion(lastHitNormal, lastHitPos, _viewPos, lastHitQuat);
+                            hitPoseValid = true;
+                            reticle.visible = true;
+                            reticle.position.copy(lastHitPos).addScaledVector(lastHitNormal, 0.005);
+                            reticle.quaternion.copy(lastHitQuat);
+                            setSurfaceState(true);
                         } else {
+                            hitPoseValid = false;
                             reticle.visible = false;
+                            setSurfaceState(false);
                         }
                     }
                     renderer.render(scene, camera);
@@ -278,6 +371,11 @@
             hitTestSource = null;
             xrSession = null;
             baseQuat = null;
+            lastHitPos.set(0, 0, 0);
+            lastHitNormal.set(0, 0, 0);
+            lastHitQuat.identity();
+            hitPoseValid = false;
+            surfaceFound = false;
 
             controls.style.display = 'none';
             btnExit.style.display = 'none';
